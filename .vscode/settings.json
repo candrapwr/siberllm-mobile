@@ -1,0 +1,4 @@
+{
+  "git.ignoredRepositories": [".llama"],
+  "git.repositoryScanIgnoredFolders": ["node_modules", ".llama"]
+}

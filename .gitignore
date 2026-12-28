@@ -1,0 +1,36 @@
+# llama.cpp dan pustaka yang dihasilkan scripts/build-llama.sh
+/.llama/
+/app/src/main/jniLibs/**/*.so
+
+# Paket Android dan model lokal
+*.apk
+*.aab
+*.apks
+*.aar
+*.idsig
+*.gguf
+*.gguf.part
+
+# Keluaran build dan log lokal
+/.gradle/
+/.kotlin/
+build/
+.cxx/
+.externalNativeBuild/
+*.log
+*.hprof
+
+# Konfigurasi lokal dan kunci signing
+local.properties
+.env
+.env.*
+!.env.example
+key.properties
+keystore.properties
+*.jks
+*.keystore
+
+# Android Studio dan macOS
+/.idea/
+*.iml
+.DS_Store
