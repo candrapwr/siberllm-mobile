@@ -26,7 +26,8 @@ data class Reply(val text: String = "", val speed: Double = 0.0)
 
 class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("settings", Application.MODE_PRIVATE)
-    private val database = Room.databaseBuilder(app, ChatDatabase::class.java, "chat.db").addMigrations(imageMigration).build()
+    private val database = Room.databaseBuilder(app, ChatDatabase::class.java, "chat.db")
+        .addMigrations(imageMigration, finishReasonMigration).build()
     private val history = database.history()
     var service by mutableStateOf<ModelService?>(null)
         private set
@@ -311,17 +312,21 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     loading = false
                 }
             }
+            var finishReason: String? = null
             try {
-                server.stream(messages) { piece, speed ->
+                finishReason = server.stream(messages, contextSize) { piece, speed ->
                     reply.update { Reply(it.text + piece, if (speed > 0) speed else it.speed) }
                 }
-                check(reply.value.text.isNotBlank()) { "Model belum memberi jawaban. Coba lagi." }
+                check(reply.value.text.isNotBlank()) {
+                    if (finishReason == "length") "Batas token tercapai sebelum jawaban tampil. Ringkas pesan atau tambah konteks."
+                    else "Model belum memberi jawaban. Coba lagi."
+                }
             } catch (e: Exception) {
                 if (!stopping) throw e
             } finally {
                 val text = reply.value.text
                 if (text.isNotBlank()) withContext(NonCancellable) {
-                    val message = Message(chatId, "assistant", text)
+                    val message = Message(chatId, "assistant", text, finishReason = finishReason)
                     history.add(message)
                     messages = messages + message
                 }

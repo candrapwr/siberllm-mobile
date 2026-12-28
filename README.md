@@ -10,7 +10,7 @@ menjalankannya langsung di HP, bahkan tanpa internet setelah model tersimpan.
 
 [Mulai pakai](#mulai-pakai) · [Tangkapan layar](#tangkapan-layar) · [API](#pakai-sebagai-server-api) · [Stack teknis](#stack-teknis) · [Build APK](#build-apk)
 
-Bagian dari ekosistem [DataSiberLab](https://datasiber.com).
+Bagian dari ekosistem [DataSiberLab](https://datasiber.com) · [Lisensi MIT](LICENSE)
 
 </div>
 
@@ -49,7 +49,7 @@ Screenshot diambil dari emulator Android. Tampilan vision, unduhan, dan server a
 
 ## Fitur
 
-- **Chat offline.** Jawaban tampil bertahap, bisa dihentikan, dan percakapan tersimpan di HP. Layar chat menampilkan kecepatan jawaban dan suhu baterai saat tersedia.
+- **Chat offline.** Jawaban tampil bertahap dan bisa dihentikan. Aplikasi memberi tanda saat jawaban mencapai batas token. Saat percakapan memanjang, model memakai giliran terbaru yang muat dan riwayat lengkap tetap tersimpan.
 - **Model GGUF lokal.** Simpan beberapa model dan pilih mana yang aktif. Aplikasi memperkirakan kebutuhan RAM dari model dan panjang konteks. Kamu juga bisa mengatur jumlah thread dan konteks secara manual.
 - **Katalog Hugging Face.** Cari repositori, bandingkan ukuran varian, lalu unduh dari aplikasi. Unduhan bisa dijeda dan dilanjutkan. File diverifikasi dengan SHA-256 sebelum dipakai.
 - **Tanya jawab gambar.** Lampirkan gambar dari chat dengan Gemma 3 4B dan file proyektor `mmproj` yang cocok. Model vision memerlukan RAM lebih besar daripada model teks 1B.
@@ -121,6 +121,8 @@ APK ada di `app/build/outputs/apk/debug/app-debug.apk`. Perintah pemasangan bila
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Jalankan unit test dengan `./gradlew testDebugUnitTest`. Tes mencakup pemilihan riwayat berdasarkan konteks, akhir streaming, parameter API, dan batas koneksi.
 
 ## Status proyek
 

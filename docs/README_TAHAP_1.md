@@ -83,6 +83,8 @@ Di **Pengaturan → Lanjutan → Panjang konteks**, masukkan jumlah token secara
 
 Tab **Model** menampilkan **Model lokal** dan menandai model aktif. Impor baru serta unduhan yang sudah dipilih lewat **Gunakan model** disimpan berdampingan dengan model sebelumnya. Model dari instalasi sebelum fitur ini ikut tampil, termasuk proyektor yang sudah dipasangkan.
 
+Chat memakai penghitung token llama.cpp untuk memilih giliran terbaru dan menghitung ruang yang tersisa bagi jawaban. Seluruh percakapan tetap tersimpan di Room. Jika llama.cpp mengakhiri jawaban dengan `finish_reason: length`, chat menandai jawaban itu, termasuk saat percakapan dibuka kembali.
+
 ```text
 Pengaturan
 

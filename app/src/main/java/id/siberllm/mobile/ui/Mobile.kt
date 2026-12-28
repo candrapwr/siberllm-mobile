@@ -264,7 +264,16 @@ private fun ColumnScope.Chat(state: ChatViewModel, choose: () -> Unit, detail: B
                     .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp, 8.dp, 3.dp, 8.dp))
                     .padding(11.dp, 7.dp), color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyLarge)
                 }
-            } else Answer(message.content)
+            } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Answer(message.content)
+                if (message.finishReason == "length") {
+                    Text(
+                        "Jawaban mencapai batas token. Minta model melanjutkan jika perlu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
         if (showReply) item {
             if (reply.text.isEmpty()) Text(if (state.loading) "Memuat model…" else "Menyiapkan jawaban…")

@@ -20,7 +20,8 @@ Layar Server menampilkan jumlah permintaan API, permintaan yang sedang diproses,
 
 - `ModelService.kt` mengelola satu proses model untuk Chat dan Server. UI terhubung melalui `bindService`. Saat pengguna menekan **Mulai**, service berjalan di foreground dengan notifikasi dan aksi berhenti.
 - `WifiAddress.kt` mengikuti perubahan alamat IPv4 pada jaringan Wi-Fi. `ApiGateway.kt` mendengarkan hanya pada alamat yang dipilih di port 8080. Proses llama-server menggunakan `127.0.0.1:8081` dengan kunci internal tersendiri.
-- Gateway membatasi koneksi ke dua rute API, maksimal empat permintaan bersamaan, dan 4 MiB per permintaan. Model memproses satu jawaban dalam satu waktu.
+- Gateway melayani dua rute API. NanoHTTPD menerima maksimal 12 koneksi pada satu waktu, termasuk koneksi sebelum pemeriksaan API key. Koneksi di atas batas ditutup. Header dan body dibatasi hingga 15 detik, dengan batas total 6 menit per koneksi. Maksimal empat permintaan diteruskan ke mesin model, dengan body maksimum 4 MiB. Model memproses satu jawaban dalam satu waktu.
+- Gateway meneruskan `max_completion_tokens` (diprioritaskan jika `max_tokens` juga dikirim), `seed`, dan `response_format`. Tool bertipe `function` beserta `tool_choice` dan `parallel_tool_calls` diteruskan untuk model dengan template yang mendukung tool calling. Fungsi dijalankan oleh klien. Parameter yang tidak didukung ditolak dengan HTTP 400 dan nama parameter pada `error.param`.
 - Tipe foreground service `specialUse` dipakai untuk inferensi lokal yang dimulai pengguna. Jika didistribusikan melalui Google Play, deklarasinya perlu ditinjau. [Tipe layanan Android](https://developer.android.com/develop/background-work/services/fgs/service-types)
 
 ## Build dan uji
@@ -36,6 +37,8 @@ Hasil uji di emulator Android 14 ARM64 dengan Gemma 3 1B, 2 thread, dan konteks 
 - [x] Dari Mac, URL HTTPS ngrok mengembalikan HTTP 401 tanpa API key. Dengan API key, daftar model dan chat mengembalikan HTTP 200. Gemma 3 1B mengirim tujuh potongan jawaban SSE, diikuti `[DONE]`.
 - [x] Tombol **Hentikan** menutup tunnel. URL publik berhenti melayani API, dan token uji dihapus dari emulator.
 - [ ] Reverse SSH ke VPS ditunda.
+
+Uji ulang mode **Hanya HP** dengan Gemma 3 1B mengonfirmasi bahwa `max_completion_tokens=5` menghasilkan lima token dan `finish_reason: length`, `response_format` menghasilkan objek JSON, dan permintaan tool pada model tanpa dukungan mengembalikan HTTP 400 dengan `error.param`. Pembatas koneksi diuji dengan unit test di loopback. Uji ulang tunnel ngrok masih tertunda.
 
 ## Mode ngrok
 

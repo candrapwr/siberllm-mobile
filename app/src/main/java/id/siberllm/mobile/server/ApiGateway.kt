@@ -24,7 +24,13 @@ internal class ApiGateway(
 ) : NanoHTTPD(address, 8080) {
     private val pending = ConcurrentHashMap.newKeySet<Call>()
     private val slots = Semaphore(4)
+    private val connections = ConnectionLimiter(capacity = 12)
+    private val supportsToolCalls by lazy { engine.supportsToolCalls() }
     @Volatile private var closed = false
+
+    init {
+        setAsyncRunner(connections)
+    }
 
     fun shutdown() {
         closed = true
@@ -39,9 +45,11 @@ internal class ApiGateway(
             session.method == Method.POST && session.uri == "/v1/chat/completions" -> "POST /v1/chat/completions"
             else -> "Rute lain"
         }
-        fun reject(code: Status, message: String): Response {
+        fun reject(code: Status, message: String, parameter: String? = null): Response {
             stats.finish(route, code.requestStatus, started)
-            val body = JSONObject().put("error", JSONObject().put("message", message).put("type", "invalid_request_error"))
+            val details = JSONObject().put("message", message).put("type", "invalid_request_error")
+            if (parameter != null) details.put("param", parameter)
+            val body = JSONObject().put("error", details)
             return newFixedLengthResponse(code, "application/json", body.toString()).apply { closeConnection(true) }
         }
 
@@ -63,23 +71,10 @@ internal class ApiGateway(
                 DataInputStream(session.inputStream).readFully(input)
                 val payload = JSONObject(String(input, Charsets.UTF_8))
                 require(payload.optJSONArray("messages")?.length() ?: 0 > 0)
-                // Hanya teruskan parameter chat. URL eksternal tidak boleh dibaca oleh server lokal.
-                val turns = payload.getJSONArray("messages")
-                for (i in 0 until turns.length()) {
-                    val content = turns.getJSONObject(i).optJSONArray("content") ?: continue
-                    for (j in 0 until content.length()) {
-                        val part = content.getJSONObject(j)
-                        require(part.optString("type") == "text" ||
-                            part.optString("type") == "image_url" && part.getJSONObject("image_url")
-                                .getString("url").startsWith("data:image/"))
-                    }
-                }
-                val body = JSONObject().put("messages", turns).put("timings_per_token", true)
-                for (name in listOf("model", "stream", "max_tokens", "temperature", "top_p", "stop", "stream_options")) {
-                    if (payload.has(name)) body.put(name, payload.get(name))
-                }
+                val body = upstreamChatRequest(payload) { supportsToolCalls }
                 builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             }
+            connections.requestRead()
             call = engine.client.newCall(builder.build())
             pending.add(call)
             check(!closed)
@@ -100,6 +95,9 @@ internal class ApiGateway(
         } catch (e: Exception) {
             call?.let { pending.remove(it); it.cancel() }
             slots.release()
+            if (e is InvalidChatParameter) {
+                return reject(Status.BAD_REQUEST, e.message.orEmpty(), e.parameter)
+            }
             if (e is IllegalArgumentException || e is org.json.JSONException || e is java.io.EOFException) {
                 return reject(Status.BAD_REQUEST, "Periksa format JSON dan ukuran permintaan.")
             }

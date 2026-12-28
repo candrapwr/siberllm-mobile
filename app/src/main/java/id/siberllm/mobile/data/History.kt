@@ -18,7 +18,8 @@ data class Message(
     val role: String,
     val content: String,
     val image: String? = null,
-    @PrimaryKey(autoGenerate = true) val id: Long = 0
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val finishReason: String? = null
 )
 
 @Dao
@@ -53,7 +54,13 @@ val imageMigration = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [Conversation::class, Message::class], version = 2, exportSchema = false)
+val finishReasonMigration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Message ADD COLUMN finishReason TEXT")
+    }
+}
+
+@Database(entities = [Conversation::class, Message::class], version = 3, exportSchema = false)
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun history(): History
 }

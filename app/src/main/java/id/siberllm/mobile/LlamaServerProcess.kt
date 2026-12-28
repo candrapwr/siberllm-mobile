@@ -29,7 +29,7 @@ class LlamaServerProcess(private val context: Context) {
         val libs = context.applicationInfo.nativeLibraryDir
         val args = mutableListOf(
             "$libs/libllama-server.so", "-m", model.path,
-            "--host", "127.0.0.1", "--port", "8081", "--alias", modelName, "-np", "1",
+            "--host", "127.0.0.1", "--port", "8081", "--alias", modelName, "-np", "1", "--jinja",
             "-t", "$threads", "-c", "$nCtx", "--api-key-file", keyFile.path
         )
         if (projector != null) args.addAll(listOf("--mmproj", projector.path))
@@ -58,63 +58,81 @@ class LlamaServerProcess(private val context: Context) {
         call.execute().use { it.isSuccessful }
     }.getOrDefault(false)
 
-    suspend fun stream(messages: List<Message>, limit: Int = 512, onPiece: (String, Double) -> Unit) =
+    internal fun supportsToolCalls(): Boolean {
+        val request = Request.Builder().url("$base/props")
+            .header("Authorization", "Bearer $key").build()
+        val call = client.newCall(request)
+        call.timeout().timeout(3, TimeUnit.SECONDS)
+        return call.execute().use { response ->
+            check(response.isSuccessful) { "Model belum siap memeriksa dukungan tool." }
+            JSONObject(response.body!!.string()).optJSONObject("chat_template_caps")
+                ?.optBoolean("supports_tool_calls") == true
+        }
+    }
+
+    suspend fun stream(messages: List<Message>, contextSize: Int, onPiece: (String, Double) -> Unit): String =
         withContext(Dispatchers.IO) {
-            val turns = JSONArray()
-            messages.forEach { message ->
-                val content = if (message.image == null) message.content else {
-                    val file = File(context.filesDir, message.image)
-                    check(file.isFile) { "Gambar tidak ditemukan. Mulai chat baru dan lampirkan gambar lagi." }
-                    val base64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-                    JSONArray()
-                        .put(JSONObject().put("type", "image_url").put("image_url",
-                            JSONObject().put("url", "data:image/jpeg;base64,$base64")))
-                        .put(JSONObject().put("type", "text").put("text", message.content))
-                }
-                turns.put(JSONObject().put("role", message.role).put("content", content))
-            }
-            val body = JSONObject().put("messages", turns).put("max_tokens", limit)
-                .put("stream", true).put("timings_per_token", true)
-            val request = Request.Builder().url("$base/v1/chat/completions")
-                .header("Authorization", "Bearer $key")
-                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-            val call = client.newCall(request)
-            active = call
-            try {
+            val window = fitChatWindow(messages, contextSize) { candidate ->
                 ensureActive()
-                call.execute().use { response ->
-                    check(response.isSuccessful) {
-                        if (response.code == 400) "Pesan terlalu panjang. Mulai chat baru atau tambah panjang konteks."
-                        else "Server gagal menjawab (HTTP ${response.code}). Coba lagi."
-                    }
-                    val input = response.body!!.source()
-                    while (true) {
-                        ensureActive()
-                        val line = input.readUtf8Line() ?: error("Jawaban terputus. Coba lagi.")
-                        if (!line.startsWith("data:")) continue
-                        val data = line.substringAfter(':').trim()
-                        if (data == "[DONE]") break
-                        val event = JSONObject(data)
-                        check(!event.has("error")) { "Model gagal menjawab. Coba lagi." }
-                        val delta = event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-                        val text = (delta?.opt("content") as? String).orEmpty()
-                        val speed = event.optJSONObject("timings")?.optDouble("predicted_per_second", 0.0) ?: 0.0
-                        onPiece(text, speed)
-                    }
+                postChat("input_tokens", JSONObject().put("messages", turns(candidate))) {
+                    JSONObject(it.string()).getInt("input_tokens")
                 }
-            } finally {
-                active = null
             }
+            streamTurns(turns(window.messages), window.maxTokens, onPiece)
         }
 
-    suspend fun ask(prompt: String): Pair<String, Double> {
+    private fun turns(messages: List<Message>): JSONArray = JSONArray().apply {
+        messages.forEach { message ->
+            val content = if (message.image == null) message.content else {
+                val file = File(context.filesDir, message.image)
+                check(file.isFile) { "Gambar tidak ditemukan. Mulai chat baru dan lampirkan gambar lagi." }
+                val base64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                JSONArray()
+                    .put(JSONObject().put("type", "image_url").put("image_url",
+                        JSONObject().put("url", "data:image/jpeg;base64,$base64")))
+                    .put(JSONObject().put("type", "text").put("text", message.content))
+            }
+            put(JSONObject().put("role", message.role).put("content", content))
+        }
+    }
+
+    private suspend fun streamTurns(turns: JSONArray, limit: Int, onPiece: (String, Double) -> Unit): String {
+        val coroutine = currentCoroutineContext()
+        coroutine.ensureActive()
+        val body = JSONObject().put("messages", turns).put("max_tokens", limit)
+            .put("stream", true).put("timings_per_token", true)
+        return postChat(null, body) { readChatStream(it.source(), { coroutine.ensureActive() }, onPiece) }
+    }
+
+    private fun <T> postChat(action: String?, payload: JSONObject, read: (ResponseBody) -> T): T {
+        val endpoint = "$base/v1/chat/completions" + if (action == null) "" else "/$action"
+        val request = Request.Builder().url(endpoint)
+            .header("Authorization", "Bearer $key")
+            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+        val call = client.newCall(request)
+        active = call
+        try {
+            return call.execute().use { response ->
+                val body = checkNotNull(response.body) { "Server tidak mengirim respons." }
+                if (!response.isSuccessful) {
+                    val details = runCatching { JSONObject(body.string()).optJSONObject("error") }.getOrNull()
+                    error(chatError(details, response.code))
+                }
+                read(body)
+            }
+        } finally {
+            active = null
+        }
+    }
+
+    suspend fun ask(prompt: String): Pair<String, Double> = withContext(Dispatchers.IO) {
         val text = StringBuilder()
         var speed = 0.0
-        stream(listOf(Message(0, "user", prompt)), 128) { piece, rate ->
+        streamTurns(turns(listOf(Message(0, "user", prompt))), 128) { piece, rate ->
             text.append(piece)
             if (rate > 0) speed = rate
         }
-        return text.toString() to speed
+        text.toString() to speed
     }
 
     fun cancel() = active?.cancel()
