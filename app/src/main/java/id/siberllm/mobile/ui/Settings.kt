@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import id.siberllm.mobile.*
+import id.siberllm.mobile.data.LocalModel
 import id.siberllm.mobile.data.ModelInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,9 +31,10 @@ import java.util.Locale
 
 @Composable
 fun Fact(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f).padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(0.65f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
     }
 }
 
@@ -45,7 +48,8 @@ fun ModelFacts(model: ModelInfo) {
 
 @Composable
 fun Model(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit, chooseProjector: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+    var deleting by remember { mutableStateOf<LocalModel?>(null) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
         val progress = state.progress
         val model = state.model
         if (progress != null) {
@@ -63,15 +67,17 @@ fun Model(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit, choosePro
             else {
                 Text(model.name, style = MaterialTheme.typography.titleLarge)
                 Text("Dipilih", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Spacer(Modifier.height(4.dp))
                 ModelFacts(model)
                 if (model.fit == Fit.NO) Text("RAM kurang. Pilih model yang lebih kecil atau kurangi panjang konteks.", color = MaterialTheme.colorScheme.error)
                 if (model.fit == Fit.TIGHT) Text("RAM hampir penuh. Tutup aplikasi lain sebelum mulai chat.")
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ state.navigate(Page.SEARCH) }, enabled = !state.busy, shape = controlShape) { Text("Cari model") }
-                OutlinedButton(choose, enabled = !state.busy, shape = controlShape) { Text("Pilih file GGUF") }
+                FlatButton({ state.navigate(Page.SEARCH) }, Modifier.weight(1f), enabled = !state.busy,
+                    icon = Icons.Outlined.Search) { Text("Cari model", textAlign = TextAlign.Center) }
+                FlatButton(choose, Modifier.weight(1f), enabled = !state.busy, secondary = true,
+                    icon = importIcon) { Text("Pilih file GGUF", textAlign = TextAlign.Center) }
             }
             TransferStatus(state, hub)
             if (model?.supportsVision == true) {
@@ -80,11 +86,11 @@ fun Model(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit, choosePro
                 Text(if (model.projectorSize > 0L) "Aktif. Gunakan tombol + di chat untuk melampirkan gambar."
                     else "Pilih file mmproj yang cocok agar model bisa membaca gambar.",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
-                OutlinedButton(chooseProjector, enabled = !state.busy, shape = controlShape) {
+                FlatButton(chooseProjector, enabled = !state.busy, secondary = true, icon = importIcon) {
                     Text(if (model.projectorSize > 0L) "Ganti proyektor" else "Pilih file mmproj")
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text("Model lokal", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp))
             if (state.localModels.isEmpty()) {
                 Text("Model yang diimpor atau diunduh akan muncul di sini.",
@@ -94,8 +100,22 @@ fun Model(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit, choosePro
                 state.localModels.forEach { item ->
                     val active = item.id == state.activeModelId
                     DataRow(item.name, bytes(item.size) + if (active) " · Aktif" else "", modelIcon,
-                        enabled = !state.busy && !active, selected = active) { state.selectModel(item) }
+                        enabled = !state.busy && !active, selected = active,
+                        onDelete = if (state.busy) null else ({ deleting = item })) {
+                        state.selectModel(item)
+                    }
                 }
+            }
+        }
+    }
+    deleting?.let { item ->
+        Panel("Hapus model?", { deleting = null }) {
+            Text(item.name, style = MaterialTheme.typography.titleMedium)
+            Text("File model akan dihapus dari penyimpanan aplikasi.",
+                Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlatButton({ deleting = null }, secondary = true) { Text("Batal") }
+                FlatButton({ deleting = null; state.deleteModel(item) }, destructive = true) { Text("Hapus model") }
             }
         }
     }
@@ -107,14 +127,18 @@ fun Settings(state: ChatViewModel, hub: HubViewModel) {
     var showDevice by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showContext by remember { mutableStateOf(false) }
+    var showOutput by remember { mutableStateOf(false) }
     if (showToken) TokenPanel(hub) { showToken = false }
     if (showDevice) DevicePanel(state.cores) { showDevice = false }
     if (showAbout) AboutPanel { showAbout = false }
     val themes = listOf("Ikuti sistem", "Terang", "Gelap")
-    val maximum = state.model?.maxContext ?: DEFAULT_MAX_CONTEXT
-    if (showContext) ContextPanel(state.contextSize, maximum, { showContext = false }) {
+    if (showContext) ContextPanel(state.contextSize, state.model?.maxContext, { showContext = false }) {
         state.configure(it, state.threads)
         showContext = false
+    }
+    if (showOutput) OutputTokensPanel(state.maxOutputTokens, state.contextSize, { showOutput = false }) {
+        state.changeMaxOutputTokens(it)
+        showOutput = false
     }
     var option by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
@@ -125,16 +149,31 @@ fun Settings(state: ChatViewModel, hub: HubViewModel) {
             Setting("Lanjutan") { state.navigate(Page.ADVANCED) }
             Setting("Tentang SiberLLM", "DataSiberLab") { showAbout = true }
         } else {
-            Setting("Panjang konteks", "${state.contextSize} token") { showContext = true }
+            Setting("Context window", "${state.contextSize} token", "Kapasitas total untuk pesan, riwayat, dan keluaran.") { showContext = true }
+            Setting("Maks. token keluaran", state.maxOutputTokens?.let { "$it token" } ?: "Otomatis",
+                "Thinking dan jawaban baru.") { showOutput = true }
+            Setting("Thinking effort", state.thinkingEffort.label) { option = "Thinking effort" }
             Spacer(Modifier.height(12.dp))
             Setting("Jumlah thread", state.threads.toString()) { option = "Jumlah thread" }
             Text("Jumlah thread memengaruhi kecepatan dan suhu perangkat.", style = MaterialTheme.typography.bodyMedium)
         }
     }
     val title = option ?: return
-    val values = if (title == "Tampilan") themes else (1..state.cores).map { it.toString() }
-    val selected = if (title == "Tampilan") state.theme.ordinal else state.threads - 1
+    val values = when (title) {
+        "Tampilan" -> themes
+        "Thinking effort" -> ThinkingEffort.entries.map { it.label }
+        else -> (1..state.cores).map { it.toString() }
+    }
+    val selected = when (title) {
+        "Tampilan" -> state.theme.ordinal
+        "Thinking effort" -> state.thinkingEffort.ordinal
+        else -> state.threads - 1
+    }
     Panel(title, { option = null }) {
+        if (title == "Thinking effort") Text(
+            "Otomatis mengikuti setelan Thinking bawaan model. Pilihan manual bergantung pada dukungan model.",
+            style = MaterialTheme.typography.bodyMedium
+        )
         val colors = MaterialTheme.colorScheme
         LazyColumn(Modifier.heightIn(max = 360.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(values.size) { i ->
@@ -146,6 +185,7 @@ fun Settings(state: ChatViewModel, hub: HubViewModel) {
                         .selectable(selected = active, role = Role.RadioButton) {
                             when (title) {
                                 "Tampilan" -> state.changeTheme(Theme.entries[i])
+                                "Thinking effort" -> state.changeThinkingEffort(ThinkingEffort.entries[i])
                                 else -> state.configure(state.contextSize, i + 1)
                             }
                             option = null
@@ -162,18 +202,49 @@ fun Settings(state: ChatViewModel, hub: HubViewModel) {
 }
 
 @Composable
-private fun ContextPanel(current: Int, maximum: Int, onClose: () -> Unit, onSave: (Int) -> Unit) {
+private fun OutputTokensPanel(
+    current: Int?, contextSize: Int, onClose: () -> Unit, onSave: (Int?) -> Unit
+) {
+    var input by remember { mutableStateOf(current?.toString().orEmpty()) }
+    val value = input.toIntOrNull()?.takeIf { it > 0 }
+    Panel("Maks. token keluaran", onClose) {
+        OutlinedTextField(
+            input, { input = it }, label = { Text("Jumlah token") },
+            placeholder = { Text("Otomatis") },
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true, shape = controlShape, isError = input.isNotEmpty() && value == null,
+            supportingText = {
+                Text("Membatasi Thinking dan jawaban baru. Kosongkan untuk otomatis.")
+            }
+        )
+        if (value != null && value >= contextSize) {
+            Text("Context window hanya $contextSize token. Ruang untuk keluaran berkurang setelah input dihitung.",
+                Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary)
+        }
+        FlatButton({ onSave(value) }, enabled = input.isEmpty() || value != null,
+            modifier = Modifier.align(Alignment.End)) { Text("Simpan") }
+    }
+}
+
+@Composable
+private fun ContextPanel(current: Int, modelMaximum: Int?, onClose: () -> Unit, onSave: (Int) -> Unit) {
     var input by remember { mutableStateOf(current.toString()) }
-    val value = input.toIntOrNull()?.takeIf { it in 1..maximum }
-    Panel("Panjang konteks", onClose) {
+    val value = input.toIntOrNull()?.takeIf { it in 1..(modelMaximum ?: DEFAULT_MAX_CONTEXT) }
+    Panel("Context window", onClose) {
         OutlinedTextField(
             input, { input = it }, label = { Text("Jumlah token") },
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true, shape = controlShape, isError = input.isNotEmpty() && value == null,
-            supportingText = { Text("Rentang 1–$maximum token. Konteks lebih panjang membutuhkan lebih banyak RAM.") }
+            supportingText = {
+                val maximumHint = modelMaximum?.let { "Model mendukung hingga $it token. " }
+                    ?: "Sebelum memilih model, batas pengaturan ini $DEFAULT_MAX_CONTEXT token. "
+                Text("Ini ruang total untuk input dan keluaran. ${maximumHint}Nilai lebih tinggi membutuhkan lebih banyak RAM.")
+            }
         )
-        Button({ value?.let(onSave) }, enabled = value != null, shape = controlShape,
+        FlatButton({ value?.let(onSave) }, enabled = value != null,
             modifier = Modifier.align(Alignment.End)) { Text("Simpan") }
     }
 }
@@ -217,9 +288,13 @@ private fun DevicePanel(cores: Int, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Setting(label: String, value: String = "", onClick: () -> Unit) {
+private fun Setting(label: String, value: String = "", description: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f).padding(end = 8.dp, top = 5.dp, bottom = 5.dp)) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
     }

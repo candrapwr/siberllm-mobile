@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -13,8 +15,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -32,22 +39,10 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
     val context = LocalContext.current
     val search = { focus.clearFocus(); hub.search() }
     val searchList = rememberLazyListState()
+    LaunchedEffect(hub.files) { state.indexLocalMatches(hub.files.orEmpty()) }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         if (repo == null) {
-            OutlinedTextField(
-                value = hub.query, onValueChange = { hub.query = it },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                shape = controlShape, singleLine = true, placeholder = { Text("Cari di Hugging Face") },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = {
-                    if (hub.query.isNotEmpty()) IconButton({ hub.query = ""; hub.search() }) {
-                        Icon(Icons.Outlined.Close, "Hapus pencarian")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { search() })
-            )
-            if (hub.query.isNotBlank()) Button(search, shape = controlShape) { Text("Cari") }
+            CatalogSearch(hub.query, { hub.query = it }, search) { hub.query = ""; hub.search() }
         }
         key(repo?.id) {
             LazyColumn(Modifier.weight(1f), state = if (repo == null) searchList else rememberLazyListState(),
@@ -67,7 +62,10 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
                     }
                     repo == null -> {
                         val results = hub.results
-                        if (results == null) item { Text("Cari nama model, misalnya Gemma 3 1B.") }
+                        if (results == null) item {
+                            Text("Coba “Gemma 3 1B”", Modifier.padding(start = 12.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
                         if (results?.isEmpty() == true) item { Text("Model tidak ditemukan. Coba nama lain.") }
                         items(results.orEmpty(), key = { it.id }) { result ->
                             DataRow(result.id.substringAfter('/'),
@@ -85,9 +83,17 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
                         }
                         if (files.isEmpty()) item { Text("Tidak ada file GGUF tunggal yang bisa diunduh.") }
                         items(files, key = { it.path }) { file ->
-                            DataRow(file.name, "${bytes(file.size)} · ${fitLabel(file, hub)}", fileIcon,
-                                subtitleColor = if (canFit(file, hub)) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.error) { selection = file }
+                            val stored = state.localModels.any { it.matches(file) }
+                            val likelyStored = state.localModels.any { it.hasSameNameAndSize(file) }
+                            DataRow(
+                                file.name, if (stored) bytes(file.size) else "${bytes(file.size)} · ${fitLabel(file, hub)}",
+                                fileIcon, subtitleColor = if (stored || canFit(file, hub)) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.error, status = when {
+                                    stored -> "Sudah tersimpan"
+                                    likelyStored -> "Nama dan ukuran cocok dengan model lokal"
+                                    else -> null
+                                }
+                            ) { selection = file }
                         }
                     }
                 }
@@ -96,13 +102,23 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
     }
     if (token) TokenPanel(hub) { token = false }
     selection?.let { file ->
-        Panel("Unduh model", { selection = null }) {
-            Text(file.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+        val stored = state.localModels.any { it.matches(file) }
+        Panel(if (stored) "Model tersimpan" else "Unduh model", { selection = null }) {
+            Text(file.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             Fact("Ukuran", bytes(file.size))
+            if (stored) {
+                Text("File ini tersedia di Model lokal.", Modifier.padding(top = 4.dp))
+                FlatButton({
+                    selection = null
+                    hub.back()
+                    state.navigate(Page.MODEL)
+                }, Modifier.align(Alignment.End), secondary = true, icon = modelIcon) { Text("Buka Model lokal") }
+                return@Panel
+            }
             Fact("Ruang kosong", bytes(hub.space))
             Fact("RAM", fitLabel(file, hub))
             val reason = when {
-                current != null -> "Selesaikan atau batalkan unduhan sebelumnya dari tab Model."
+                current != null && current?.state != Download.SAVED -> "Selesaikan atau batalkan unduhan sebelumnya dari tab Model."
                 !file.verified -> "Checksum SHA-256 tidak tersedia untuk file ini."
                 file.size <= 0 || file.size >= hub.space -> "Ruang penyimpanan kurang."
                 !canFit(file, hub) -> "Pilih model yang lebih kecil."
@@ -110,12 +126,12 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
                 else -> null
             }
             if (reason != null) Text(reason, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
-            Button({
+            FlatButton({
                 hub.start(file)
                 selection = null
                 hub.back()
                 state.navigate(Page.MODEL)
-            }, enabled = reason == null, shape = controlShape, modifier = Modifier.align(Alignment.End)) {
+            }, enabled = reason == null, modifier = Modifier.align(Alignment.End), icon = downloadIcon) {
                 Text("Unduh ${bytes(file.size)}")
             }
         }
@@ -123,11 +139,44 @@ fun Catalog(state: ChatViewModel, hub: HubViewModel, choose: () -> Unit) {
 }
 
 @Composable
+private fun CatalogSearch(query: String, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier.padding(top = 12.dp, bottom = 2.dp).fillMaxWidth().clip(shape)
+            .background(colors.surface).border(1.dp, if (focused) colors.primary else colors.outlineVariant, shape)
+            .padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
+        BasicTextField(
+            query, onChange, singleLine = true, cursorBrush = SolidColor(colors.primary),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+            modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = "Nama model di Hugging Face" },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) onSearch() }),
+            decorationBox = { input ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 9.dp), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text("Cari di Hugging Face", color = colors.onSurfaceVariant,
+                        maxLines = 1, style = MaterialTheme.typography.bodyLarge)
+                    input()
+                }
+            }
+        )
+        if (query.isNotEmpty()) IconButton(onClear, Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.Close, "Hapus pencarian", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+        }
+        FlatButton(onSearch, enabled = query.isNotBlank()) { Text("Cari") }
+    }
+}
+
+@Composable
 private fun RepositoryHeader(repo: Repository, freeRam: Long, requestAccess: () -> Unit, manageToken: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        Modifier.fillMaxWidth(), shape = controlShape, color = colors.surfaceContainer,
-        border = BorderStroke(0.5.dp, colors.outlineVariant)
+        Modifier.fillMaxWidth(), shape = controlShape, color = colors.surfaceContainer
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(repo.id.substringBefore('/'), style = MaterialTheme.typography.labelMedium, color = colors.primary)
@@ -150,14 +199,30 @@ private fun fitLabel(file: HubFile, hub: HubViewModel) = if (canFit(file, hub)) 
 fun TransferStatus(state: ChatViewModel, hub: HubViewModel) {
     val current by hub.transfer.collectAsState(null)
     val item = current ?: return
-    var cancel by remember { mutableStateOf(false) }
-    HorizontalDivider(Modifier.padding(vertical = 14.dp))
+    if (item.state == Download.SAVED) {
+        if (state.localModels.any { it.id == item.workId }) {
+            val colors = MaterialTheme.colorScheme
+            Surface(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), shape = controlShape,
+                color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer
+            ) {
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Check, null, Modifier.size(18.dp))
+                    Text("Unduhan berhasil. File tersedia di Model lokal.", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        return
+    }
+    var cancel by remember(item.workId) { mutableStateOf(false) }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
     Text("Unduhan", style = MaterialTheme.typography.titleMedium)
     Text(item.file.name, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
     val label = when (item.state) {
         Download.PAUSED -> "Dijeda"
         Download.VERIFYING -> "Memeriksa file…"
-        Download.READY -> "File terverifikasi"
+        Download.READY -> item.error ?: "Menyimpan model…"
         Download.FAILED -> item.error.orEmpty()
         else -> "Mengunduh"
     }
@@ -170,14 +235,16 @@ fun TransferStatus(state: ChatViewModel, hub: HubViewModel) {
             Download.PAUSED, Download.FAILED -> TextButton({ hub.start(item.file) }) {
                 Text(if (item.state == Download.FAILED && item.received == 0L) "Unduh ulang" else "Lanjutkan")
             }
-            Download.READY -> Button({ state.activate(item) }, enabled = !state.busy, shape = controlShape) { Text("Gunakan model") }
+            Download.READY -> if (item.error != null) TextButton({ hub.finish(item) }) { Text("Coba simpan lagi") }
         }
         Spacer(Modifier.weight(1f))
-        TextButton({ cancel = true }, enabled = !state.busy) { Text(if (item.state == Download.READY) "Hapus" else "Batalkan") }
+        if (item.state != Download.READY || item.error != null) {
+            TextButton({ cancel = true }, enabled = !state.busy) { Text("Batalkan") }
+        }
     }
     if (cancel) Panel("Hapus unduhan?", { cancel = false }) {
         Text(item.file.name, Modifier.padding(vertical = 8.dp))
-        Button({ hub.cancel(item); cancel = false }, shape = controlShape, modifier = Modifier.align(Alignment.End)) {
+        FlatButton({ hub.cancel(item); cancel = false }, destructive = true, modifier = Modifier.align(Alignment.End)) {
             Text("Hapus unduhan")
         }
     }
@@ -198,8 +265,9 @@ fun TokenPanel(hub: HubViewModel, close: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (hub.tokenSaved) TextButton({ hub.changeToken(null, close) }) { Text("Hapus token") }
             Spacer(Modifier.weight(1f))
-            Button({ hub.changeToken(value, close) }, enabled = value.startsWith("hf_") && value.length > 3 && value.none { it.isWhitespace() },
-                shape = controlShape) { Text("Simpan token") }
+            FlatButton({ hub.changeToken(value, close) }, enabled = value.startsWith("hf_") && value.length > 3 && value.none { it.isWhitespace() }) {
+                Text("Simpan token")
+            }
         }
     }
 }

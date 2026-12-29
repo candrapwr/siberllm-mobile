@@ -19,14 +19,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val key = id.toString()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val item = dao.current()?.takeIf { it.workId == key && it.state in listOf(Download.ACTIVE, Download.VERIFYING) }
+        val item = dao.current()?.takeIf { it.workId == key }
             ?: return@withContext Result.success()
+        if (item.state == Download.READY) {
+            downloads.finishReady(key)
+            return@withContext Result.success()
+        }
+        if (item.state !in listOf(Download.ACTIVE, Download.VERIFYING)) return@withContext Result.success()
         try {
             setForeground(notification(item.file.name))
             if (part.length() < item.file.size) transfer(item.file)
             if (dao.update(key, Download.VERIFYING, part.length()) == 0) return@withContext Result.success()
             verify(item.file)
-            dao.update(key, Download.READY, part.length())
+            if (dao.update(key, Download.READY, part.length()) == 1) downloads.finishReady(key)
             Result.success()
         } catch (e: CancellationException) {
             throw e

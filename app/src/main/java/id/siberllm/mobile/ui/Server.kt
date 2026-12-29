@@ -76,7 +76,7 @@ fun Server(state: ChatViewModel) {
                     }, style = MaterialTheme.typography.labelMedium,
                         color = if (status.running) colors.primary else colors.onSurfaceVariant)
                 }
-                Button(
+                FlatButton(
                     onClick = {
                         if (active) service.stopServer()
                         else if (mode == Access.NGROK && !saved) editToken = true
@@ -86,13 +86,14 @@ fun Server(state: ChatViewModel) {
                         else state.startServer(mode)
                     },
                     enabled = !status.stopping && (active || !state.busy && state.model != null && (mode != Access.WIFI || address != null)),
-                    shape = controlShape,
-                    colors = if (active) ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
-                        else ButtonDefaults.buttonColors()
+                    destructive = active,
+                    icon = if (active) stopIcon else playIcon
                 ) { Text(if (active) "Hentikan" else "Mulai") }
             }
             status.message?.let { Text(it, color = colors.error, modifier = Modifier.padding(vertical = 8.dp)) }
-            if (state.model == null) TextButton({ state.navigate(Page.MODEL) }) { Text("Pilih model") }
+            if (state.model == null) FlatButton({ state.navigate(Page.MODEL) }, secondary = true, icon = modelIcon) {
+                Text("Pilih model")
+            }
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Row(Modifier.fillMaxWidth().clickable(!active && !status.stopping) { selecting = true }.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +199,7 @@ private fun NgrokPanel(saved: Boolean, close: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (saved) TextButton({ update(true) }, enabled = !busy) { Text("Hapus token") }
             Spacer(Modifier.weight(1f))
-            Button({ update(false) }, shape = controlShape, enabled = !busy && value.isNotBlank() && value.trim().none { it.isWhitespace() }) {
+            FlatButton({ update(false) }, enabled = !busy && value.isNotBlank() && value.trim().none { it.isWhitespace() }) {
                 Text("Simpan token")
             }
         }

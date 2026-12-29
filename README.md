@@ -37,7 +37,7 @@ Bagian dari ekosistem [DataSiberLab](https://datasiber.com) · [Lisensi MIT](LIC
 | Layar | Pratinjau | Layar | Pratinjau |
 | --- | --- | --- | --- |
 | Splash screen | <img src="docs/screenshots/splash.png" width="190" alt="Splash screen SiberLLM" /> | Riwayat percakapan | <img src="docs/screenshots/history.png" width="190" alt="Riwayat chat tersimpan" /> |
-| Pencarian Hugging Face | <img src="docs/screenshots/catalog-search.png" width="190" alt="Hasil pencarian repositori GGUF" /> | Unduhan terverifikasi | <img src="docs/screenshots/download.png" width="190" alt="Unduhan GGUF yang siap diaktifkan" /> |
+| Pencarian Hugging Face | <img src="docs/screenshots/catalog-search.png" width="190" alt="Hasil pencarian repositori GGUF" /> | Unduhan terverifikasi | <img src="docs/screenshots/download.png" width="190" alt="Status unduhan GGUF pada versi sebelumnya" /> |
 | Tanya jawab gambar | <img src="docs/screenshots/vision.png" width="190" alt="Contoh Gemma 3 4B menjawab pertanyaan tentang gambar pada uji vision" /> | Mode server | <img src="docs/screenshots/server-modes.png" width="190" alt="Pilihan Hanya HP, Jaringan lokal, dan ngrok" /> |
 | Konfigurasi ngrok | <img src="docs/screenshots/ngrok.png" width="190" alt="Panel konfigurasi ngrok tanpa token" /> | Pengaturan | <img src="docs/screenshots/settings.png" width="190" alt="Pengaturan tema, Hugging Face, dan perangkat" /> |
 | Info perangkat | <img src="docs/screenshots/device.png" width="190" alt="Chipset, CPU, RAM, dan penyimpanan internal" /> | Panjang konteks manual | <img src="docs/screenshots/context.png" width="190" alt="Input panjang konteks dalam token" /> |
@@ -49,9 +49,10 @@ Screenshot diambil dari emulator Android. Tampilan vision, unduhan, dan server a
 
 ## Fitur
 
-- **Chat offline.** Jawaban tampil bertahap dan bisa dihentikan. Aplikasi memberi tanda saat jawaban mencapai batas token. Saat percakapan memanjang, model memakai giliran terbaru yang muat dan riwayat lengkap tetap tersimpan.
+- **Chat offline.** Jawaban tampil bertahap dan bisa dihentikan. Panel Thinking bisa dibuka saat model mengirim proses berpikir dan tetap tersedia di riwayat. Chat mengirim riwayat giliran yang selesai dan menampilkan alasan berhenti atau pesan kesalahan dari llama.cpp.
+- **Riwayat percakapan.** Buka percakapan lama atau hapus percakapan beserta pesan dan lampirannya dari menu Riwayat.
 - **Model GGUF lokal.** Simpan beberapa model dan pilih mana yang aktif. Aplikasi memperkirakan kebutuhan RAM dari model dan panjang konteks. Kamu juga bisa mengatur jumlah thread dan konteks secara manual.
-- **Katalog Hugging Face.** Cari repositori, bandingkan ukuran varian, lalu unduh dari aplikasi. Unduhan bisa dijeda dan dilanjutkan. File diverifikasi dengan SHA-256 sebelum dipakai.
+- **Katalog Hugging Face.** Cari repositori, bandingkan ukuran varian, lalu unduh dari aplikasi. Unduhan bisa dijeda dan dilanjutkan. Setelah verifikasi SHA-256, file masuk ke Model lokal. Varian yang sudah tersimpan ditandai di katalog.
 - **Tanya jawab gambar.** Lampirkan gambar dari chat dengan Gemma 3 4B dan file proyektor `mmproj` yang cocok. Model vision memerlukan RAM lebih besar daripada model teks 1B.
 - **Server kompatibel OpenAI.** Akses model dari HP yang sama, perangkat lain di Wi-Fi yang sama, atau melalui URL HTTPS ngrok. Tab **Server** menampilkan alamat API, jumlah permintaan, status HTTP, durasi, serta kecepatan jawaban terakhir.
 - **Info perangkat.** Lihat chipset, CPU logis, arsitektur, RAM yang dilaporkan Android, dan kapasitas penyimpanan. Tema bisa mengikuti sistem atau dipilih manual.
@@ -62,8 +63,8 @@ SiberLLM Mobile menargetkan **Android 10 atau lebih baru** pada perangkat **ARM6
 
 1. [Build APK](#build-apk), lalu pasang ke HP atau emulator ARM64.
 2. Buka **Model → Pilih file GGUF** untuk mengimpor file, atau **Model → Cari model** untuk mengunduh dari Hugging Face. Untuk percobaan awal, pilih **Gemma 3 1B Q4**.
-3. Jika mengunduh, tunggu verifikasi dan tekan **Gunakan model**. Model yang tersimpan bisa dipilih kembali dari **Model lokal**.
-4. Buka **Chat** dan kirim pesan. Untuk mengatur kapasitas konteks atau thread, buka **Pengaturan → Lanjutan**.
+3. Jika mengunduh, tunggu pemberitahuan **Unduhan berhasil**. Ketuk model di **Model lokal** untuk mengaktifkannya. Ikon tempat sampah di daftar yang sama menghapus model dari penyimpanan aplikasi setelah konfirmasi.
+4. Buka **Chat** dan kirim pesan. Di **Pengaturan → Lanjutan**, **Context window** menentukan ruang untuk pesan, riwayat, dan keluaran. **Maks. token keluaran** diteruskan ke llama.cpp, dan pilihan Otomatis menggunakan bawaan mesin inferensi. Thinking effort diteruskan sebagai pilihan mode, sesuai dukungan model.
 
 ## Pakai sebagai server API
 
@@ -122,7 +123,7 @@ APK ada di `app/build/outputs/apk/debug/app-debug.apk`. Perintah pemasangan bila
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Jalankan unit test dengan `./gradlew testDebugUnitTest`. Tes mencakup pemilihan riwayat berdasarkan konteks, akhir streaming, parameter API, dan batas koneksi.
+Jalankan unit test dengan `./gradlew testDebugUnitTest`. Tes mencakup pengiriman riwayat, parameter dan kesalahan inferensi, akhir streaming, serta batas koneksi.
 
 ## Status proyek
 

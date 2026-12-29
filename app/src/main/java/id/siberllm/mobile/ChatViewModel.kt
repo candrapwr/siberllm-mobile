@@ -17,17 +17,21 @@ import androidx.room.Room
 import id.siberllm.mobile.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class Page { CHAT, HISTORY, MODEL, SETTINGS, ADVANCED, SEARCH, FILES, SERVER }
 enum class Theme { SYSTEM, LIGHT, DARK }
 
-data class Reply(val text: String = "", val speed: Double = 0.0)
+data class Reply(val text: String = "", val speed: Double = 0.0, val reasoning: String = "")
 
 class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("settings", Application.MODE_PRIVATE)
     private val database = Room.databaseBuilder(app, ChatDatabase::class.java, "chat.db")
-        .addMigrations(imageMigration, finishReasonMigration).build()
+        .addMigrations(imageMigration, finishReasonMigration, reasoningMigration, outputBudgetMigration).build()
     private val history = database.history()
     var service by mutableStateOf<ModelService?>(null)
         private set
@@ -59,12 +63,19 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         return false
     }
     private val store = ModelStore(app)
+    private val libraryRefresh = Mutex()
     val conversations = history.conversations()
     val reply = MutableStateFlow(Reply())
     val cores = Runtime.getRuntime().availableProcessors()
     var threads by mutableIntStateOf(prefs.getInt("threads", minOf(4, cores)).coerceIn(1, cores))
         private set
     var contextSize by mutableIntStateOf(prefs.getInt("context", 2048).coerceAtLeast(1))
+        private set
+    var maxOutputTokens by mutableStateOf(prefs.getInt("maxOutputTokens", 0).takeIf { it > 0 })
+        private set
+    var thinkingEffort by mutableStateOf(
+        ThinkingEffort.entries.firstOrNull { it.name == prefs.getString("thinkingEffort", null) } ?: ThinkingEffort.AUTO
+    )
         private set
     var theme by mutableStateOf(Theme.entries[prefs.getInt("theme", 0)])
         private set
@@ -122,7 +133,14 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         app.bindService(Intent(app, ModelService::class.java), connection, Context.BIND_AUTO_CREATE)
         runTask {
             messages = history.messages(chatId)
+            if (chatId != 0L && messages.isEmpty()) resetChat()
             refreshModel()
+        }
+        viewModelScope.launch {
+            Downloads(app).dao.observe()
+                .map { it?.takeIf { item -> item.state == Download.SAVED }?.workId }
+                .distinctUntilChanged()
+                .collect { if (it != null) refreshLibrary() }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -166,9 +184,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         applyModel(info)
     }
 
-    private suspend fun refreshLibrary() {
+    private suspend fun refreshLibrary() = libraryRefresh.withLock {
         localModels = withContext(Dispatchers.IO) { store.list() }
         activeModelId = store.activeId
+    }
+
+    suspend fun indexLocalMatches(files: List<HubFile>) {
+        val sizes = files.filter { it.verified }.map { it.size }.toSet()
+        if (localModels.none { it.checksum == null && it.size in sizes }) return
+        store.indexChecksums(sizes)
+        refreshLibrary()
     }
 
     private fun applyModel(info: ModelInfo?) {
@@ -197,6 +222,26 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun deleteChat(id: Long) {
+        if (busy) return
+        runTask {
+            val attachments = history.delete(id)
+            if (chatId == id) resetChat()
+            withContext(NonCancellable + Dispatchers.IO) {
+                attachments.forEach { name -> java.io.File(app.filesDir, name).delete() }
+            }
+        }
+    }
+
+    private fun resetChat() {
+        chatId = 0
+        messages = emptyList()
+        draft = ""
+        removePhoto()
+        reply.value = Reply()
+        prefs.edit().remove("chat").apply()
+    }
+
     fun import(uri: Uri, isProjector: Boolean = false) {
         if (busy || !canChangeModel()) return
         page = Page.MODEL
@@ -213,21 +258,22 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun activate(download: Download) {
-        if (busy || download.state != Download.READY || !canChangeModel()) return
+    fun deleteModel(item: LocalModel) {
+        val active = item.id == activeModelId
+        if (busy || active && !canChangeModel()) return
         runTask {
-            val info = withContext(Dispatchers.IO) {
-                val downloads = Downloads(app)
-                check(downloads.dao.current() == download && downloads.part.length() == download.file.size) {
-                    "File unduhan tidak ditemukan. Unduh ulang model."
-                }
-                server.stop()
-                val candidate = store.add(downloads.part, contextSize, download.file.name.removeSuffix(".gguf"))
-                downloads.dao.delete(download.workId)
-                candidate
+            withContext(Dispatchers.IO) {
+                if (active) server.stop()
+                store.delete(item.id)
             }
-            applyModel(info)
-            completeSelection()
+            if (active) {
+                applyModel(null)
+                removePhoto()
+                reply.value = Reply()
+                interrupted = false
+                prefs.edit().remove("loading").apply()
+            }
+            refreshLibrary()
         }
     }
 
@@ -245,19 +291,27 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private suspend fun completeSelection() {
         refreshLibrary()
-        removePhoto()
-        reply.value = Reply()
+        resetChat()
         interrupted = false
-        chatId = 0
-        messages = emptyList()
-        draft = ""
-        prefs.edit().putLong("chat", 0).remove("loading").apply()
+        prefs.edit().remove("loading").apply()
         page = Page.CHAT
     }
 
     fun changeTheme(value: Theme) {
         theme = value
         prefs.edit().putInt("theme", value.ordinal).apply()
+    }
+
+    fun changeMaxOutputTokens(value: Int?) {
+        if (busy || value != null && value <= 0) return
+        maxOutputTokens = value
+        prefs.edit().putInt("maxOutputTokens", value ?: 0).apply()
+    }
+
+    fun changeThinkingEffort(value: ThinkingEffort) {
+        if (busy) return
+        thinkingEffort = value
+        prefs.edit().putString("thinkingEffort", value.name).apply()
     }
 
     fun configure(size: Int, count: Int) {
@@ -314,23 +368,28 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             var finishReason: String? = null
             try {
-                finishReason = server.stream(messages, contextSize) { piece, speed ->
-                    reply.update { Reply(it.text + piece, if (speed > 0) speed else it.speed) }
+                val options = ChatOptions(maxOutputTokens, thinkingEffort)
+                val completed = server.stream(messages, options) { piece ->
+                    reply.update {
+                        Reply(it.text + piece.text, if (piece.speed > 0) piece.speed else it.speed, it.reasoning + piece.reasoning)
+                    }
                 }
-                check(reply.value.text.isNotBlank()) {
-                    if (finishReason == "length") "Batas token tercapai sebelum jawaban tampil. Ringkas pesan atau tambah konteks."
-                    else "Model belum memberi jawaban. Coba lagi."
+                finishReason = completed
+                check(reply.value.text.isNotBlank() || reply.value.reasoning.isNotBlank()) {
+                    if (completed == "length") "Model mencapai batas token sebelum memberi jawaban (finish_reason: length)."
+                    else "Model berhenti tanpa memberi jawaban (finish_reason: $completed)."
                 }
             } catch (e: Exception) {
                 if (!stopping) throw e
             } finally {
-                val text = reply.value.text
-                if (text.isNotBlank()) withContext(NonCancellable) {
-                    val message = Message(chatId, "assistant", text, finishReason = finishReason)
+                val current = reply.value
+                if (current.text.isNotBlank() || current.reasoning.isNotBlank()) withContext(NonCancellable) {
+                    val message = Message(chatId, "assistant", current.text, finishReason = finishReason,
+                        reasoning = current.reasoning.takeIf { it.isNotBlank() })
                     history.add(message)
                     messages = messages + message
                 }
-                reply.value = Reply(speed = reply.value.speed)
+                reply.value = Reply(speed = current.speed)
             }
         }
     }

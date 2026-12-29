@@ -58,55 +58,41 @@ class LlamaServerProcess(private val context: Context) {
         call.execute().use { it.isSuccessful }
     }.getOrDefault(false)
 
-    internal fun supportsToolCalls(): Boolean {
+    private fun templateCapabilities(): JSONObject? {
         val request = Request.Builder().url("$base/props")
             .header("Authorization", "Bearer $key").build()
         val call = client.newCall(request)
         call.timeout().timeout(3, TimeUnit.SECONDS)
         return call.execute().use { response ->
-            check(response.isSuccessful) { "Model belum siap memeriksa dukungan tool." }
+            check(response.isSuccessful) { "Model belum siap memeriksa kemampuan template." }
             JSONObject(response.body!!.string()).optJSONObject("chat_template_caps")
-                ?.optBoolean("supports_tool_calls") == true
         }
     }
 
-    suspend fun stream(messages: List<Message>, contextSize: Int, onPiece: (String, Double) -> Unit): String =
-        withContext(Dispatchers.IO) {
-            val window = fitChatWindow(messages, contextSize) { candidate ->
-                ensureActive()
-                postChat("input_tokens", JSONObject().put("messages", turns(candidate))) {
-                    JSONObject(it.string()).getInt("input_tokens")
-                }
-            }
-            streamTurns(turns(window.messages), window.maxTokens, onPiece)
-        }
+    internal fun supportsToolCalls(): Boolean = templateCapabilities()?.optBoolean("supports_tool_calls") == true
 
-    private fun turns(messages: List<Message>): JSONArray = JSONArray().apply {
-        messages.forEach { message ->
-            val content = if (message.image == null) message.content else {
-                val file = File(context.filesDir, message.image)
-                check(file.isFile) { "Gambar tidak ditemukan. Mulai chat baru dan lampirkan gambar lagi." }
-                val base64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-                JSONArray()
-                    .put(JSONObject().put("type", "image_url").put("image_url",
-                        JSONObject().put("url", "data:image/jpeg;base64,$base64")))
-                    .put(JSONObject().put("type", "text").put("text", message.content))
-            }
-            put(JSONObject().put("role", message.role).put("content", content))
-        }
+    internal suspend fun stream(
+        messages: List<Message>, options: ChatOptions, onPiece: (ChatDelta) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        streamTurns(turns(messages), options.generationParams(), onPiece)
     }
 
-    private suspend fun streamTurns(turns: JSONArray, limit: Int, onPiece: (String, Double) -> Unit): String {
+    private fun turns(messages: List<Message>): JSONArray = chatPayload(messages) { name ->
+        val file = File(context.filesDir, name)
+        check(file.isFile) { "Gambar tidak ditemukan. Mulai chat baru dan lampirkan gambar lagi." }
+        val base64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+        "data:image/jpeg;base64,$base64"
+    }
+
+    private suspend fun streamTurns(turns: JSONArray, body: JSONObject, onPiece: (ChatDelta) -> Unit): String {
         val coroutine = currentCoroutineContext()
         coroutine.ensureActive()
-        val body = JSONObject().put("messages", turns).put("max_tokens", limit)
-            .put("stream", true).put("timings_per_token", true)
-        return postChat(null, body) { readChatStream(it.source(), { coroutine.ensureActive() }, onPiece) }
+        body.put("messages", turns).put("stream", true).put("timings_per_token", true)
+        return postChat(body) { readChatStream(it.source(), { coroutine.ensureActive() }, onPiece) }
     }
 
-    private fun <T> postChat(action: String?, payload: JSONObject, read: (ResponseBody) -> T): T {
-        val endpoint = "$base/v1/chat/completions" + if (action == null) "" else "/$action"
-        val request = Request.Builder().url(endpoint)
+    private fun <T> postChat(payload: JSONObject, read: (ResponseBody) -> T): T {
+        val request = Request.Builder().url("$base/v1/chat/completions")
             .header("Authorization", "Bearer $key")
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
         val call = client.newCall(request)
@@ -128,9 +114,9 @@ class LlamaServerProcess(private val context: Context) {
     suspend fun ask(prompt: String): Pair<String, Double> = withContext(Dispatchers.IO) {
         val text = StringBuilder()
         var speed = 0.0
-        streamTurns(turns(listOf(Message(0, "user", prompt))), 128) { piece, rate ->
-            text.append(piece)
-            if (rate > 0) speed = rate
+        streamTurns(turns(listOf(Message(0, "user", prompt))), JSONObject().put("max_tokens", 128)) { piece ->
+            text.append(piece.text)
+            if (piece.speed > 0) speed = piece.speed
         }
         text.toString() to speed
     }
@@ -144,5 +130,27 @@ class LlamaServerProcess(private val context: Context) {
             if (!it.waitFor(4, TimeUnit.SECONDS)) it.destroyForcibly()
         }
         process = null
+    }
+}
+
+internal fun chatPayload(messages: List<Message>, imageUrl: (String) -> String): JSONArray = JSONArray().apply {
+    fun addMessage(message: Message) {
+        val content = if (message.image == null) message.content else {
+            JSONArray()
+                .put(JSONObject().put("type", "image_url").put("image_url",
+                    JSONObject().put("url", imageUrl(message.image))))
+                .put(JSONObject().put("type", "text").put("text", message.content))
+        }
+        put(JSONObject().put("role", message.role).put("content", content))
+    }
+    for ((index, message) in messages.withIndex()) {
+        if (message.role != "user") continue
+        val answer = messages.getOrNull(index + 1)
+        if (index == messages.lastIndex) {
+            addMessage(message)
+        } else if (answer?.role == "assistant" && answer.content.isNotBlank()) {
+            addMessage(message)
+            addMessage(answer)
+        }
     }
 }

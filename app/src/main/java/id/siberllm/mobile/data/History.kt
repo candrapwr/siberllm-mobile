@@ -19,8 +19,12 @@ data class Message(
     val content: String,
     val image: String? = null,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val finishReason: String? = null
+    val finishReason: String? = null,
+    val reasoning: String? = null,
+    @Embedded(prefix = "output_") val outputBudget: OutputBudget? = null
 )
+
+data class OutputBudget(val limit: Int, val contextLimited: Boolean)
 
 @Dao
 abstract class History {
@@ -38,6 +42,26 @@ abstract class History {
 
     @Query("UPDATE Conversation SET updated = :time WHERE id = :id")
     protected abstract suspend fun touch(id: Long, time: Long)
+
+    @Query("DELETE FROM Message WHERE chatId = :id")
+    protected abstract suspend fun deleteMessages(id: Long)
+
+    @Query("DELETE FROM Conversation WHERE id = :id")
+    protected abstract suspend fun deleteConversation(id: Long)
+
+    @Query("SELECT DISTINCT image FROM Message WHERE image IS NOT NULL AND chatId = :id")
+    protected abstract suspend fun attachments(id: Long): List<String>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM Message WHERE image = :name)")
+    protected abstract suspend fun isAttachmentUsed(name: String): Boolean
+
+    @Transaction
+    open suspend fun delete(id: Long): List<String> {
+        val images = attachments(id)
+        deleteMessages(id)
+        deleteConversation(id)
+        return images.filterNot { isAttachmentUsed(it) }
+    }
 
     @Transaction
     open suspend fun send(chatId: Long, prompt: String, image: String?): Long {
@@ -60,7 +84,20 @@ val finishReasonMigration = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [Conversation::class, Message::class], version = 3, exportSchema = false)
+val reasoningMigration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Message ADD COLUMN reasoning TEXT")
+    }
+}
+
+val outputBudgetMigration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Message ADD COLUMN output_limit INTEGER")
+        db.execSQL("ALTER TABLE Message ADD COLUMN output_contextLimited INTEGER")
+    }
+}
+
+@Database(entities = [Conversation::class, Message::class], version = 5, exportSchema = false)
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun history(): History
 }

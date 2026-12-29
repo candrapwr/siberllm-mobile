@@ -35,6 +35,15 @@ class HubViewModel(private val app: Application) : AndroidViewModel(app) {
     private var lookup: Job? = null
     private var lookupId = 0
 
+    init {
+        viewModelScope.launch {
+            transfer.collect { item ->
+                // Also finish verified downloads left by an older version or an interrupted worker.
+                if (item?.state == Download.READY && item.error == null) downloads.finishReady(item.workId)
+            }
+        }
+    }
+
     fun search() {
         repository = null
         results = null
@@ -102,6 +111,7 @@ class HubViewModel(private val app: Application) : AndroidViewModel(app) {
     fun start(file: HubFile) = action { downloads.start(file) }
     fun pause(item: Download) = action { downloads.pause(item) }
     fun cancel(item: Download) = action { downloads.cancel(item) }
+    fun finish(item: Download) = action { downloads.finishReady(item.workId) }
 
     fun changeToken(value: String?, done: () -> Unit) = action {
         withContext(Dispatchers.IO) { if (value == null) token.delete() else token.save(value) }

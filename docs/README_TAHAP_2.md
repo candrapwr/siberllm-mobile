@@ -19,7 +19,7 @@ Gemma 3 1B · Q4_0
    Chat         Model          Pengaturan
 ```
 
-Bagian Unduhan hanya muncul saat ada unduhan aktif, dijeda, gagal, atau siap dipakai. Pengguna bisa tetap menggunakan model yang sudah dipilih. Jika model mendukung gambar, kontrol proyektor tetap muncul di layar ini.
+Bagian Unduhan menampilkan progres, jeda, atau kendala transfer. Setelah file tersimpan, layar Model menampilkan pemberitahuan sukses dan file muncul di daftar Model lokal. Jika model aktif mendukung gambar, kontrol proyektor tetap muncul di layar ini.
 
 ## Pencarian
 
@@ -47,12 +47,12 @@ Estimasi RAM untuk model · 2,1 GB
 
 File GGUF (2)
 gemma-3-1b-it-Q4_0.gguf                  ›
-688 MB · Kemungkinan muat
+688 MB · Sudah tersimpan
 gemma-3-1b-it-Q4_K_M.gguf                ›
 769 MB · Kemungkinan muat
 ```
 
-Ukuran dan kelayakan di atas adalah contoh. Sebelum mengunduh, bandingkan ukuran file dan cadangan RAM dengan memori tersedia. Setelah unduhan selesai, periksa metadata GGUF dan hitung kebutuhan cache sesuai konteks. Tampilkan nama file lengkap saat pengguna memilih varian.
+Ukuran dan kelayakan di atas adalah contoh. Katalog menandai file lokal yang cocok berdasarkan ukuran dan SHA-256. Sebelum mengunduh, aplikasi membandingkan ukuran file dan cadangan RAM dengan memori tersedia. Kebutuhan cache sesuai konteks diperiksa saat model diaktifkan.
 
 ## Panel unduhan
 
@@ -66,7 +66,7 @@ RAM                      Kemungkinan muat
             [ Unduh 688 MB ]
 ```
 
-Panel digeser ke bawah untuk ditutup. Saat transfer berjalan, pengguna bisa memilih **Jeda**, **Lanjutkan**, atau **Batalkan**. Setelah pemeriksaan ukuran, SHA-256, dan GGUF berhasil, tampilkan **Gunakan model**. Model aktif hanya diganti setelah tindakan pengguna. Bila checksum tidak tersedia, tampilkan alasan dan blokir unduhan yang tidak bisa diverifikasi.
+Panel digeser ke bawah untuk ditutup. Saat transfer berjalan, pengguna bisa memilih **Jeda**, **Lanjutkan**, atau **Batalkan**. Setelah pemeriksaan ukuran, SHA-256, dan GGUF berhasil, aplikasi menyimpan file ke **Model lokal**. Pengguna memilih model aktif dari daftar tersebut. Bila checksum tidak tersedia, aplikasi menampilkan alasan dan menonaktifkan unduhan.
 
 ## Akses terbatas
 
@@ -93,7 +93,7 @@ Jika pustaka native belum tersedia, ikuti [panduan Tahap 0](README_TAHAP_0.md). 
 
 1. Buka **Model → Cari model**, cari `gemma 3 1b`, lalu pilih repositori `unsloth` dan file Q4_0.
 2. Tekan **Unduh**, lalu **Jeda**. Setelah aplikasi dibuka kembali, pilih **Lanjutkan**.
-3. Tunggu status **File terverifikasi**, pilih **Gunakan model**, matikan jaringan, lalu kirim pesan.
+3. Tunggu status **Unduhan berhasil**, pilih model dari **Model lokal**, matikan jaringan, lalu kirim pesan.
 4. Di Pengaturan → Hugging Face, simpan atau hapus token akses bila diperlukan.
 
 ## Hasil pengujian
